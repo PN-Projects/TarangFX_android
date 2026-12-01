@@ -4,7 +4,7 @@
 
 # TarangFX
 
-### A studio-grade audio editor for Android that never touches the internet.
+### A studio-grade audio editor for Android. Your audio never leaves your phone.
 
 **Trim · Merge · Multitrack mix · Split · Record · Convert · Video → audio · AI denoise · FX & EQ · Tags**
 
@@ -13,7 +13,7 @@
 [![Latest release](https://img.shields.io/github/v/release/PN-Projects/TarangFX_android?label=latest&color=e91e5a)](https://github.com/PN-Projects/TarangFX_android/releases/latest)
 [![License: AGPL-3.0-or-later](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue)](LICENSE)
 ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3ddc84)
-![Internet permission: none](https://img.shields.io/badge/internet%20permission-none-success)
+![Offline: everything except update checks](https://img.shields.io/badge/offline-everything%20but%20updates-success)
 ![Kotlin + C++20](https://img.shields.io/badge/Kotlin%20%2B%20C%2B%2B20-7f52ff)
 
 [**Download**](#-download) · [**Features**](#-features) · [**Architecture**](#-architecture) · [**Algorithms**](#-algorithms-and-dynamic-programming) · [**Contributing**](#-contributing) · [**Code of Conduct**](#-code-of-conduct)
@@ -27,8 +27,9 @@
 *Tarang* (तरंग) means **wave**. TarangFX is a free, open-source and ad-free audio workstation for
 Android phones. A Kotlin + Jetpack Compose interface sits on a hand-written **C++20 audio engine**
 built on Google Oboe, FFmpeg, Rubber Band, TagLib and ONNX Runtime. Everything runs on the device,
-including the neural noise removal: the app has **no internet permission at all**, no analytics, no
-accounts, no ads and no paywalls.
+including the neural noise removal, so **your audio never leaves the phone**. The only network
+access is an optional, verified update check against this repository's GitHub Releases (enforced by
+the build, see [In-app updates](#in-app-updates)). No analytics, no accounts, no ads, no paywalls.
 
 <table>
   <tr>
@@ -57,6 +58,7 @@ accounts, no ads and no paywalls.
   - [The processing chain](#the-processing-chain)
   - [Export and loudness normalisation](#export-and-loudness-normalisation)
   - [On-device AI denoise](#on-device-ai-denoise)
+  - [In-app updates](#in-app-updates)
 - [🧠 Algorithms and dynamic programming](#-algorithms-and-dynamic-programming)
 - [⚡ Performance](#-performance)
 - [🧪 Quality and testing](#-quality-and-testing)
@@ -91,6 +93,7 @@ accounts, no ads and no paywalls.
 | 🎛️ | **FX & EQ** | 10-band EQ with presets, bass boost, reverb presets, speed and pitch (Rubber Band), hold-to-compare A/B |
 | 🏷️ | **Tag editor** | Title, artist, album, year, track, genre and cover art (photo picker, auto-cropped) |
 | 📁 | **Outputs** | Library of everything you made: play, rename, share, re-edit, set as ringtone, delete |
+| 🔄 | **In-app updates** | Optional daily check of GitHub Releases; downloads only after you approve, verifies checksum, package, version and signing key, then Android confirms the install |
 
 Editing is **non-destructive**: your original files are only ever read, and every export is a new
 file in `Music/TarangFX/`.
@@ -109,7 +112,8 @@ Get the latest signed APK from **[Releases](https://github.com/PN-Projects/Taran
 3. Open the APK on your phone. You may need to allow *Install unknown apps* for your browser or file manager.
 
 Every release is built and signed by CI from a tagged commit on `main`, so the source of any APK is
-exactly this repository at that tag.
+exactly this repository at that tag. From the first version that includes the updater, TarangFX
+offers new releases itself (Settings → Updates); older installs need one manual update.
 
 ## 🧭 Principles
 
@@ -117,7 +121,7 @@ These are non-negotiable, enforced in review **and** by automated checks:
 
 | Principle | How it is enforced |
 |---|---|
-| **100% offline** | No network permission. `verifyApkHygiene*` fails the build if `INTERNET` or `ACCESS_NETWORK_STATE` ever reaches the merged manifest |
+| **Offline by design** | Editing, AI and export never use the network. Only the in-app updater may (`NetworkBoundaryTest` fails the build if networking appears anywhere else), and `verifyApkHygiene*` enforces an exact permission allow-list |
 | **Free for everyone** | No ads, paywalls, subscriptions, accounts or telemetry; the code is AGPL-3.0 |
 | **Non-destructive** | Sources are opened read-only through file descriptors; exports are always new files |
 | **Respect the device** | Fixed-size streaming: memory never grows with file length. The real-time audio thread never allocates, locks or does I/O |
@@ -283,6 +287,43 @@ flowchart LR
 The resamplers' round-trip delay is **measured with an impulse when a denoiser is created** rather than assumed,
 so the dry and wet paths stay sample-aligned and the strength slider blends them without comb
 filtering.
+
+### In-app updates
+
+The app is offline except for one optional job: checking this repository's GitHub Releases for a
+newer version, and installing it only after the person approves.
+
+```mermaid
+stateDiagram-v2
+    [*] --> Idle
+    Idle --> Checking: daily auto-check or Settings
+    Checking --> UpToDate
+    Checking --> Available: newer tag on GitHub
+    Available --> NeedsInstallPermission: Update now (no permission yet)
+    NeedsInstallPermission --> Downloading: person allows installs, app resumes
+    Available --> Downloading: Update now
+    Downloading --> Available: Cancel (partial file kept)
+    Downloading --> Verifying
+    Verifying --> ReadyToInstall: checksum, package, version and key all match
+    Verifying --> Failed: anything differs (file deleted)
+    ReadyToInstall --> Installing
+    Installing --> ReadyToInstall: Android dialog cancelled
+    Installing --> [*]: Android replaces the app
+```
+
+| Layer | Control |
+|---|---|
+| **Boundary** | Only `com.pnprojects.tarangfx.update` may use the network; `NetworkBoundaryTest` scans all Kotlin and C++ sources and fails the build otherwise |
+| **Transport** | HTTPS only, to `github.com`, `api.github.com` and `*.githubusercontent.com` only, enforced by a network interceptor on every redirect hop; cleartext disabled and only system CAs trusted (`network_security_config.xml`) |
+| **Privacy** | No cookies, no cache, no token; the User-Agent names only the app and version; at most one automatic check per day, switchable off in Settings |
+| **Limits** | Metadata ≤ 512 KB, checksum file ≤ 64 KB, APK exactly the published size (≤ 300 MB); downloads resume from the partial file |
+| **Integrity** | SHA-256 of the file must equal both `SHA256SUMS.txt` and GitHub's asset digest when both exist (at least one is required) |
+| **Authenticity** | Package name, version code (from the tag) and signing key must match; key rotation (APK Signature Scheme v3) is allowed; a copy signed with another key gets a clear, non-retryable message |
+| **Install** | `PackageInstaller` session; results arrive through an explicit, package-scoped `PendingIntent` to a non-exported receiver; Android always confirms |
+
+The release pipeline already satisfies the updater's contract: `vMAJOR.MINOR.PATCH` tags marked
+latest, `versionCode = 10000·major + 100·minor + patch`, assets named
+`TarangFX-<version>-<abi>.apk`, and `SHA256SUMS.txt`, all signed with one key held only in CI secrets.
 
 ---
 
@@ -518,14 +559,14 @@ Build-level optimisation:
 
 ```mermaid
 flowchart BT
-    U["Unit tests (JVM)<br/>26 tests"] --> N["Native DSP tests (C++)<br/>138 assertions vs published references"]
+    U["Unit tests (JVM)<br/>61 tests"] --> N["Native DSP tests (C++)<br/>138 assertions vs published references"]
     N --> I["Integration tests (on device)<br/>17 tests: JNI, FFmpeg, ONNX, Room, MediaStore"]
     I --> E["UI regression (release APK)<br/>24 checks verified with ffprobe, ffmpeg, SNR"]
 ```
 
 | Suite | What it proves | Runs |
 |---|---|---|
-| **Unit tests** | Range-max index vs brute force, undo/redo, renderer rebuild rules, Kotlin→C++ JSON contract, export size estimates, formatting | Every PR |
+| **Unit tests** | Range-max index vs brute force, undo/redo, renderer rebuild rules, Kotlin→C++ JSON contract, export size estimates, formatting; the updater's rules (property tests), GitHub client and resumable downloader (MockWebServer), the full update state machine, and the network boundary | Every PR |
 | **Native DSP tests** | RBJ biquad gains, Butterworth −3 dB point, **EBU Tech 3341** loudness cases, limiter ceiling/latency and deque vs brute force, compressor curve, de-esser selectivity, bit-exact bypasses, 2 M-item threaded ring test, plus benchmarks | Every PR (host build) |
 | **Integration tests** | Sample-accurate trims (≤ 1 LSB), 2× speed, multitrack mixes in 4 codecs, TagLib round trip, both AI models keep the exact length, MediaStore folders and flags, Room DAOs, bad input never crashes | Every PR (API 34 emulator) |
 | **Versioning self-test** | Every rule of the release policy | Every PR and release |
@@ -729,7 +770,7 @@ Never reuse a branch after its PR is merged; start a new one from the latest `ma
 |---|---|
 | Pre-allocate in `prepare()` | `new`, `malloc`, `std::vector::push_back` |
 | Use the SPSC rings and atomics | Mutexes, condition variables, `sleep` |
-| Apply parameter changes between blocks | File, network or log I/O |
+| Apply parameter changes between blocks | File, network or log I/O (the network is reserved for the `update` package) |
 | Keep per-sample work O(1) | Unbounded loops, per-sample `pow`/`log` when a control-rate value will do |
 
 **Adding a DSP effect** (example walkthrough):
@@ -775,7 +816,7 @@ Allowed types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `build`, `ci`,
 - [ ] Branched from the latest `main`, and kept up to date before merge
 - [ ] One logical change; no unrelated reformatting
 - [ ] Tests added or updated; all six checks green
-- [ ] No new permissions, network access, ads, tracking or paywalls
+- [ ] No new permissions, ads, tracking or paywalls; no network access outside the `update` package
 - [ ] `version.properties`, release workflows and signing are untouched (maintainer-only)
 - [ ] No secrets, keystores, personal data or copyrighted media
 - [ ] Screenshots attached for UI changes
@@ -999,7 +1040,7 @@ are available at [https://www.contributor-covenant.org/translations](https://www
 
 | Layer | Protection |
 |---|---|
-| **App** | No network permission; app data excluded from backups; least-privilege media permissions requested just in time; no `FileProvider` (sharing uses one-shot MediaStore grants) |
+| **App** | Network only for verified updates: HTTPS-only, GitHub release hosts only (checked on every redirect hop), system CAs only, no cleartext, no cookies or tokens; app data excluded from backups; least-privilege media permissions requested just in time; no `FileProvider` |
 | **Native code** | Stack protector, `_FORTIFY_SOURCE=2`, full RELRO, non-executable stack, 16 KB-page aligned |
 | **Supply chain** | Every GitHub Action pinned to a full commit SHA; FFmpeg sources verified by GPG signature and SHA-256; model files pinned by SHA-256; Dependabot alerts and updates |
 | **CI** | Read-only token by default; no `pull_request_target`, so code from forks never sees secrets; clean-room release builds with no shared cache; secret scanning with push protection |

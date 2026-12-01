@@ -2,9 +2,14 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- 100% OFFLINE: this app never requests network access. The two entries below do NOT
-         add permissions; tools:node="remove" strips them if any library tries to merge them in. -->
-    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
+    <!-- NETWORK: used ONLY by the in-app updater (com.pnprojects.tarangfx.update) to check GitHub
+         Releases and download an update the person approved. Editing, AI and export are fully
+         offline; NetworkBoundaryTest fails the build if networking is used anywhere else, and
+         verifyApkHygiene* enforces an exact permission allow-list. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Hands the app's own verified update to Android's installer; Android still asks the person. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Not needed: stripped if any library tries to merge it in. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
 
     <!-- Media read access: granular on Android 13+, legacy storage below (least privilege). -->
@@ -45,6 +50,8 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.TarangFX"
         android:enableOnBackInvokedCallback="true"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:usesCleartextTraffic="false"
         tools:targetApi="35">
 
         <activity
@@ -70,6 +77,12 @@
             android:name=".service.ExportForegroundService"
             android:exported="false"
             android:foregroundServiceType="dataSync|mediaProcessing" />
+
+        <!-- In-app updates: install results come back only through this app's own explicit,
+             package-scoped PendingIntent, so the receiver is not exported. -->
+        <receiver
+            android:name=".update.internal.UpdateInstallReceiver"
+            android:exported="false" />
 
         <!-- No FileProvider: sharing uses MediaStore URIs with one-shot read grants (least privilege). -->
     </application>

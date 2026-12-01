@@ -24,6 +24,20 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import com.pnprojects.tarangfx.ui.intro.IntroScreen
+import android.content.ActivityNotFoundException
+import android.widget.Toast
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import com.pnprojects.tarangfx.ui.update.AppUpdateSheet
+import com.pnprojects.tarangfx.ui.update.UpdateSheetActions
+import com.pnprojects.tarangfx.ui.update.UpdateViewModel
 import com.pnprojects.tarangfx.ui.navigation.AppNavHost
 import com.pnprojects.tarangfx.ui.theme.AppColors
 import com.pnprojects.tarangfx.ui.theme.TarangFXTheme
@@ -63,10 +77,57 @@ class MainActivity : ComponentActivity() {
                     AnimatedVisibility(visible = showIntro, enter = EnterTransition.None, exit = fadeOut(tween(450))) {
                         IntroScreen(onFinished = { showIntro = false })
                     }
+                    if (!showIntro) UpdateShell()
                 }
             }
         }
         handleIntent(intent)
+    }
+
+    /**
+     * In-app updates: the automatic check starts after the intro, Android's install confirmations
+     * are launched while the activity is visible, and the flow continues when the person comes back
+     * from "Install unknown apps" (ON_RESUME, not window focus: the sheet is its own window).
+     */
+    @Composable
+    private fun UpdateShell(vm: UpdateViewModel = hiltViewModel()) {
+        val context = LocalContext.current
+        val state by vm.state.collectAsStateWithLifecycle()
+        val sheet by vm.updateSheet.collectAsStateWithLifecycle()
+        LaunchedEffect(Unit) { vm.start() }
+        LifecycleResumeEffect(vm) {
+            vm.onResumed()
+            onPauseOrDispose { }
+        }
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        LaunchedEffect(vm, lifecycle) {
+            lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+                vm.installConfirmations.collect { startSafely(it) }
+            }
+        }
+        if (sheet) {
+            AppUpdateSheet(
+                state = state,
+                currentVersion = BuildConfig.VERSION_NAME,
+                releasesPageUrl = vm.releasesPageUrl,
+                actions = UpdateSheetActions(
+                    update = vm::update,
+                    later = vm::onSheetClosed,
+                    hide = vm::onHideSheet,
+                    cancel = vm::cancel,
+                    allowInstalls = { startSafely(vm.installPermissionSettings()) },
+                    openUrl = { url -> startSafely(Intent(Intent.ACTION_VIEW, Uri.parse(url))) },
+                ),
+            )
+        }
+    }
+
+    private fun startSafely(intent: Intent) {
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(this, "No app on this phone can open that.", Toast.LENGTH_LONG).show()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
