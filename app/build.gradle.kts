@@ -52,6 +52,8 @@ android {
         versionCode = tfxVersionCode
         versionName = tfxVersionName
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Public repository whose GitHub Releases the in-app updater checks (not a secret).
+        buildConfigField("String", "RELEASES_REPO", "\"PN-Projects/TarangFX_android\"")
 
         ndk {
             // arm64-v8a = phones; x86_64 = emulator. ABI splits are produced automatically in the .aab.
@@ -113,6 +115,10 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
+    }
+    testOptions {
+        // JVM unit tests may construct Android value types (e.g. Intent) as opaque placeholders.
+        unitTests.isReturnDefaultValues = true
     }
     buildFeatures {
         compose = true
@@ -180,9 +186,13 @@ dependencies {
     implementation(libs.onnxruntime.android)
     ortAar(libs.onnxruntime.android)
 
+    // In-app updater only (com.pnprojects.tarangfx.update): the app's single HTTP client.
+    implementation(libs.okhttp)
+
     // JVM unit tests (app/src/test)
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.okhttp.mockwebserver)
     // On-device integration tests (app/src/androidTest)
     androidTestImplementation(libs.junit)
     androidTestImplementation(libs.androidx.test.core)
@@ -234,12 +244,33 @@ listOf("Debug", "Release").forEach { variant ->
                     .firstOrNull { it.name == "AndroidManifest.xml" && it.path.contains("merged_manifest") && it.path.contains(variant.lowercase()) }
             check(manifestFile != null && manifestFile.exists()) { "Merged manifest not found" }
             val text = manifestFile.readText()
-            listOf("android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE").forEach { perm ->
-                val granted = Regex("<uses-permission[^>]*\"$perm\"[^>]*/>").findAll(text)
-                    .any { !it.value.contains("tools:node=\"remove\"") }
-                check(!granted) { "Forbidden permission $perm present in merged manifest" }
-            }
-            println("OK: merged manifest has no network permissions")
+            // SECURITY: exact permission allow-list. INTERNET and REQUEST_INSTALL_PACKAGES exist
+            // ONLY for the in-app updater (GitHub Releases); anything a library merges in that is
+            // not listed here (e.g. ACCESS_NETWORK_STATE, location, contacts) fails the build.
+            val allowed = setOf(
+                "android.permission.READ_MEDIA_AUDIO",
+                "android.permission.READ_MEDIA_VIDEO",
+                "android.permission.READ_EXTERNAL_STORAGE",
+                "android.permission.WRITE_EXTERNAL_STORAGE",
+                "android.permission.RECORD_AUDIO",
+                "android.permission.POST_NOTIFICATIONS",
+                "android.permission.FOREGROUND_SERVICE",
+                "android.permission.FOREGROUND_SERVICE_DATA_SYNC",
+                "android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING",
+                "android.permission.WRITE_SETTINGS",
+                "android.permission.INTERNET",
+                "android.permission.REQUEST_INSTALL_PACKAGES",
+                "com.pnprojects.tarangfx.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION",
+            )
+            val granted = Regex("<uses-permission[^>]*/>").findAll(text)
+                .map { it.value }
+                .filterNot { it.contains("tools:node=\"remove\"") }
+                .mapNotNull { Regex("android:name=\"([^\"]+)\"").find(it)?.groupValues?.get(1) }
+                .toSet()
+            val unexpected = granted - allowed
+            check(unexpected.isEmpty()) { "Permissions not on the allow-list in merged manifest: $unexpected" }
+            check("android.permission.ACCESS_NETWORK_STATE" !in granted) { "ACCESS_NETWORK_STATE must not be requested" }
+            println("OK: merged manifest permissions are exactly the allow-list (${granted.size}): network only for updates")
         }
     }
 }

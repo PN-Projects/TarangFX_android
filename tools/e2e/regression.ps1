@@ -59,7 +59,8 @@ Check "Test media indexed by MediaStore" $indexed "$($dests.Count) files"
 
 # ------------------------------------------------------------------ static / system checks
 $dump = (& $adb shell dumpsys package $PKG) -join "`n"
-Check "No network permission granted (installed package)" (-not ($dump -match "android.permission.INTERNET|ACCESS_NETWORK_STATE")) ""
+# Network exists only for the in-app updater: INTERNET is expected, ACCESS_NETWORK_STATE never.
+Check "Network permission only for updates (installed package)" (($dump -match "android.permission.INTERNET") -and -not ($dump -match "ACCESS_NETWORK_STATE")) ""
 Check "Release build is not debuggable" (-not ($dump -match "flags=\[[^\]]*DEBUGGABLE")) ""
 # Median of 3 cold starts: a single sample is skewed by host load or media indexing right after install.
 $times = foreach ($i in 1..3) {
